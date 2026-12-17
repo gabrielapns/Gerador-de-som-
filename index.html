@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gerador de ruído e tons binaurais</title>
+<style>
+:root{--bg:#0f1419;--card:#18202a;--line:#2a3542;--text:#e8ecf2;--muted:#93a0b2;--accent:#8fb8e8;--accent-ink:#0b1622;color-scheme:dark light}
+@media (prefers-color-scheme:light){:root{--bg:#f3f5f8;--card:#fff;--line:#d5dce6;--text:#18202a;--muted:#5b6778;--accent:#2f6db0;--accent-ink:#fff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:max(20px,env(safe-area-inset-top)) 18px max(28px,env(safe-area-inset-bottom))}
+main{max-width:520px;margin:0 auto}
+h1{font:600 1.7rem/1.2 "Iowan Old Style","Palatino Linotype",Georgia,serif;margin:8px 0 6px}
+.lead{color:var(--muted);margin:0 0 22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:16px}
+label{display:grid;gap:6px;font-size:.95rem}
+select,input[type=number]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;width:100%}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.check{display:flex;gap:10px;align-items:center}
+.hint{color:var(--muted);font-size:.9rem;margin:0}
+button{font:inherit;font-weight:600;border-radius:12px;padding:14px;border:1px solid var(--line);background:transparent;color:var(--text);min-height:48px;cursor:pointer}
+button.main{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:disabled{opacity:.6}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.status{min-height:1.4em;color:var(--muted);font-size:.9rem;margin:0}
+.note{color:var(--muted);font-size:.85rem;margin-top:16px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Gerador de ruído e tons binaurais</h1>
+<p class="lead">Crie o áudio, ouça uma prévia e baixe em WAV. Tudo é feito no seu navegador, sem custo e sem enviar nada.</p>
+
+<div class="card">
+  <label>Tipo de som
+    <select id="mode">
+      <option value="brown">Ruído marrom</option>
+      <option value="pink">Ruído rosa</option>
+      <option value="white">Ruído branco</option>
+      <option value="binaural">Tons binaurais</option>
+    </select>
+  </label>
+  <p class="hint" id="modeHint"></p>
+
+  <div id="bin" hidden style="display:grid;gap:16px">
+    <div class="row">
+      <label>Tom base (Hz)
+        <input type="number" id="base" value="200" min="50" max="500" step="1" inputmode="decimal">
+      </label>
+      <label>Batida (Hz)
+        <input type="number" id="beat" value="6" min="0.5" max="40" step="0.5" inputmode="decimal">
+      </label>
+    </div>
+    <p class="hint">Um ouvido recebe o tom base e o outro recebe base + batida. Com 200 e 6, os fones tocam 200 Hz e 206 Hz.</p>
+    <label class="check"><input type="checkbox" id="bed" checked> Misturar ruído marrom suave ao fundo</label>
+  </div>
+
+  <label>Duração
+    <select id="dur">
+      <option value="60">1 minuto</option>
+      <option value="180" selected>3 minutos</option>
+      <option value="300">5 minutos</option>
+    </select>
+  </label>
+
+  <label>Volume: <span id="volLabel">40%</span>
+    <input type="range" id="vol" min="10" max="100" value="40">
+  </label>
+
+  <button class="main" id="play">Ouvir prévia (10 s)</button>
+  <button id="stop">Parar</button>
+  <button class="main" id="dl">Baixar WAV</button>
+  <p class="status" id="status" role="status"></p>
+</div>
+
+<p class="note">Use fones e volume baixo nos tons binaurais, e não ouça dirigindo. Este áudio é para relaxar e não é tratamento de saúde. Arquivos longos podem demorar alguns segundos para gerar no celular.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const SR=44100;
+let ctx=null,src=null;
+
+const HINTS={
+  brown:"Mais grave, parecido com um ronco de cachoeira distante. É o mais usado para relaxar.",
+  pink:"Equilibrado, parecido com chuva forte ou vento. Mais suave que o branco.",
+  white:"Chiado igual em todas as frequências, parecido com TV fora do ar.",
+  binaural:"Dois tons um pouco diferentes, um em cada ouvido. Só funciona com fones."
+};
+
+function noise(kind,n){
+  const a=new Float32Array(n);
+  if(kind==="white"){
+    for(let i=0;i<n;i++)a[i]=Math.random()*2-1;
+  }else if(kind==="pink"){
+    let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
+    for(let i=0;i<n;i++){
+      const w=Math.random()*2-1;
+      b0=0.99886*b0+w*0.0555179;b1=0.99332*b1+w*0.0750759;b2=0.969*b2+w*0.153852;
+      b3=0.8665*b3+w*0.3104856;b4=0.55*b4+w*0.5329522;b5=-0.7616*b5-w*0.016898;
+      a[i]=b0+b1+b2+b3+b4+b5+b6+w*0.5362;b6=w*0.115926;
+    }
+  }else{
+    let last=0;
+    for(let i=0;i<n;i++){
+      const w=Math.random()*2-1;
+      last=(last+0.02*w)/1.02;a[i]=last*3.5;
+    }
+  }
+  return a;
+}
+function peak(a,t){
+  let p=0;for(let i=0;i<a.length;i++){const x=Math.abs(a[i]);if(x>p)p=x;}
+  const g=p?t/p:0;for(let i=0;i<a.length;i++)a[i]*=g;
+}
+function gain(a,g){for(let i=0;i<a.length;i++)a[i]*=g;}
+function fade(a,fs){const n=a.length;for(let i=0;i<fs&&i<n/2;i++){const g=i/fs;a[i]*=g;a[n-1-i]*=g;}}
+
+function build(seconds){
+  const n=Math.round(seconds*SR),mode=$("mode").value,vol=$("vol").value/100;
+  let L,R;
+  if(mode==="binaural"){
+    const base=Math.min(500,Math.max(50,+$("base").value||200));
+    const beat=Math.min(40,Math.max(0.5,+$("beat").value||6));
+    const w1=2*Math.PI*base/SR,w2=2*Math.PI*(base+beat)/SR;
+    L=new Float32Array(n);R=new Float32Array(n);
+    for(let i=0;i<n;i++){L[i]=0.6*Math.sin(w1*i);R[i]=0.6*Math.sin(w2*i);}
+    if($("bed").checked){
+      const bl=noise("brown",n),br=noise("brown",n);
+      peak(bl,0.4);peak(br,0.4);
+      for(let i=0;i<n;i++){L[i]+=bl[i];R[i]+=br[i];}
+    }
+    gain(L,vol);gain(R,vol);
+  }else{
+    L=noise(mode,n);R=noise(mode,n);
+    peak(L,vol);peak(R,vol);
+  }
+  fade(L,2*SR);fade(R,2*SR);
+  return [L,R];
+}
+
+function wav(L,R){
+  const n=L.length,buf=new ArrayBuffer(44+n*4),v=new DataView(buf);
+  const s=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i));};
+  s(0,"RIFF");v.setUint32(4,36+n*4,true);s(8,"WAVE");s(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);
+  v.setUint32(24,SR,true);v.setUint32(28,SR*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);
+  s(36,"data");v.setUint32(40,n*4,true);
+  let o=44;
+  for(let i=0;i<n;i++){
+    let x=Math.max(-1,Math.min(1,L[i]));v.setInt16(o,x<0?x*32768:x*32767,true);o+=2;
+    x=Math.max(-1,Math.min(1,R[i]));v.setInt16(o,x<0?x*32768:x*32767,true);o+=2;
+  }
+  return new Blob([buf],{type:"audio/wav"});
+}
+
+const tick=()=>new Promise(r=>setTimeout(r,30));
+function stop(){if(src){try{src.stop()}catch(e){}src=null;}$("status").textContent="";}
+
+async function preview(){
+  stop();
+  $("status").textContent="Gerando prévia...";await tick();
+  const [L,R]=build(10);
+  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+  await ctx.resume();
+  const b=ctx.createBuffer(2,L.length,SR);
+  b.copyToChannel(L,0);b.copyToChannel(R,1);
+  src=ctx.createBufferSource();src.buffer=b;src.connect(ctx.destination);
+  src.onended=()=>{$("status").textContent="";};
+  src.start();
+  $("status").textContent="Tocando a prévia. Use fones nos tons binaurais.";
+}
+
+async function download(){
+  stop();
+  const btn=$("dl");btn.disabled=true;
+  $("status").textContent="Gerando o arquivo, aguarde...";await tick();
+  try{
+    const secs=+$("dur").value,[L,R]=build(secs);
+    const blob=wav(L,R),mode=$("mode").value,m=Math.round(secs/60);
+    const name=mode==="binaural"
+      ?`binaural-${$("base").value}hz-batida-${$("beat").value}hz-${m}min.wav`
+      :`ruido-${mode}-${m}min.wav`;
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);a.download=name;
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    $("status").textContent="Pronto: "+name;
+  }catch(e){
+    $("status").textContent="Não deu para gerar. Tente uma duração menor.";
+  }
+  btn.disabled=false;
+}
+
+function onMode(){
+  const m=$("mode").value;
+  $("modeHint").textContent=HINTS[m];
+  $("bin").hidden=(m!=="binaural");
+}
+$("mode").addEventListener("change",onMode);
+$("vol").addEventListener("input",()=>{$("volLabel").textContent=$("vol").value+"%";});
+$("play").addEventListener("click",preview);
+$("stop").addEventListener("click",stop);
+$("dl").addEventListener("click",download);
+onMode();
+</script>
+</body>
+</html>
